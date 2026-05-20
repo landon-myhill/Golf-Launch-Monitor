@@ -1,0 +1,6 @@
+numpy>=1.24
+opencv-python>=4.8
+scipy>=1.11
+# Optional, only when wiring up the YOLO model:
+# ultralytics>=8.0
+# torch>=2.0
