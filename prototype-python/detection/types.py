@@ -16,6 +16,11 @@ class BallDetection:
     cy: float            # sub-pixel y
     radius_px: float     # detected radius
     confidence: float    # 0..1
+    # True when the ball was recovered from a motion-blur streak rather than
+    # a crisp circle. The centroid/radius are still usable (streak centroid =
+    # mid-exposure position), but surface marks are smeared, so line/dot
+    # detection is skipped on blurred detections.
+    blurred: bool = False
 
 
 @dataclass(frozen=True)
@@ -36,6 +41,10 @@ class DotDetection:
     cx: float
     cy: float
     confidence: float
+    # Component area in px². The marking spec uses two different dot sizes;
+    # the larger ("primary") dot is identified by area so its bearing can be
+    # tracked through full 2π rotations.
+    area_px: float = 0.0
 
 
 @dataclass(frozen=True)

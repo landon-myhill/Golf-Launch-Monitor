@@ -18,7 +18,13 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class TiltCorrection:
-    roll_rad: float  # camera roll about the optical axis, radians
+    # Camera roll about the optical axis, radians. Sign convention:
+    # positive roll_rad means the camera is tilted such that measured launch
+    # angles read LOW, and the correction adds roll_rad back to the measured
+    # angle. The device-side sign mapping (CoreMotion attitude -> roll_rad)
+    # gets pinned down with a physical calibration shot when the iOS capture
+    # app lands.
+    roll_rad: float
 
     def rotate_vector(self, dx_px: float, dy_px: float) -> tuple[float, float]:
         """Rotate a pixel-space displacement into a level-horizon frame.

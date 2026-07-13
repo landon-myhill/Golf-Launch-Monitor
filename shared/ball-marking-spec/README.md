@@ -23,10 +23,13 @@ spin measurement depend on this pattern, so mark the ball consistently.
   the ball's equator. Use a permanent marker over a paper-tape template, or a
   dedicated stencil. Aim for a uniform thickness; thinner lines reduce angle
   measurement precision, thicker ones blur into the dots.
-- **Two dots** — solid black circles ~6 mm diameter, on opposite poles of the
-  ball (90° from the equator-line plane). The two dots are diametrically
-  opposite each other so they break the line's 180° rotational symmetry, which
-  the spin module uses to disambiguate full rotations.
+- **Two dots of DIFFERENT sizes** — a **primary dot ~8 mm** and a **secondary
+  dot ~4 mm** in diameter, on opposite poles of the ball (90° from the
+  equator-line plane). The size difference is essential: two *identical*
+  opposite dots are themselves 180°-symmetric and add no information. With
+  distinguishable dots, the tracker follows the primary dot's bearing around
+  the ball center through full 2π rotations, doubling the unambiguous spin
+  range (from 15×fps to 30×fps rpm — 3600 → 7200 rpm at 240 fps).
 - **Color** — flat black ink on a white ball gives the highest contrast for
   both detection and thresholding fallbacks.
 
@@ -44,9 +47,11 @@ recovered by v1 will be biased — alignment is the user's responsibility in v1.
 
 - The equator line is a single high-contrast 1D feature whose image-plane
   angle changes linearly with backspin, so spin rate reduces to tracking line
-  orientation across frames.
-- The two dots break the equator line's 180° symmetry so the tracker can tell
-  a half-rotation from a full one when the ball spins fast.
+  orientation across frames. Its precision sets the spin precision.
+- The primary/secondary dot pair breaks the equator line's 180° symmetry so
+  the tracker can tell a half-rotation from a full one when the ball spins
+  fast. The line provides precision; the primary dot's coarse bearing selects
+  which half-turn branch the line measurement is on.
 - All marks are large enough to survive sub-pixel detection at typical phone
   camera resolutions (1080p) at the ball's resting size.
 

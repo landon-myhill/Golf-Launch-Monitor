@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Pipeline outputs
+prototype-python/out/
+*.mp4.tmp
+
+# OS / editor
+.DS_Store
+Thumbs.db

@@ -11,5 +11,6 @@
   "spin_rpm": 2700.0,
   "impact_frame_index": 30,
   "baseline_frames": 30,
-  "post_impact_frames": 24
+  "post_impact_frames": 24,
+  "shutter_fraction": 0.0
 }

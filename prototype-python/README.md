@@ -40,6 +40,50 @@ The `--detector` flag selects which backend runs:
 
 - `classical` (default) — no training data needed; works on clean indoor
   footage with the marked ball.
-- `yolo` — loads a Core ML / PyTorch YOLOv8-nano model. Not implemented in
-  this iteration; the entry point is stubbed so we can swap it in later
-  without touching the rest of the pipeline.
+- `yolo` — loads a Core ML / PyTorch YOLOv8-nano model (`--weights` required).
+  Not implemented in this iteration; the entry point is stubbed so we can
+  swap it in later without touching the rest of the pipeline.
+
+## Outputs
+
+Per shot: ball speed (mph/m/s), launch angle (deg), spin (rpm, when marked),
+and **estimated carry** (yd, with low/high band, apex, flight time) from a
+drag + Magnus flight model fit to launch-monitor anchor data
+(`metrics/carry.py`). With an unmarked ball, carry uses a typical-spin
+assumption for the measured ball speed and says so in `notes`.
+
+## Tests and validation
+
+```
+python -m pytest tests/          # unit + end-to-end tests (~10s)
+python sweep.py                  # accuracy sweep across a shot matrix
+```
+
+`sweep.py` renders a matrix of synthetic shots (driver through chip, plus
+120fps capture) and checks speed ±2%, angle ±1°, spin ±5% per shot.
+
+## Known limits (v1)
+
+- **Spin Nyquist**: with the two-size dot marking identified every frame,
+  spin is unambiguous below `30 × fps` rpm (7200 rpm at 240fps); line-only
+  it halves to `15 × fps`. Spin beyond the reported `spin_nyquist_rpm`
+  wraps down — extreme wedges (8000+ rpm) need >240fps capture.
+- **Fast shots**: a ball that crosses the field of view in one frame yields a
+  single post-impact detection; speed then falls back to the pre-impact rest
+  position and is a lower bound (flagged in `notes`, confidence ≤ 0.5). Frame
+  the shot so the ball starts near the frame edge to avoid this.
+- **Motion blur**: streaked balls (slow shutter) keep valid speed/angle via
+  streak centroids, but surface marks smear, so spin comes back NaN with a
+  note. Simulate with `generate_synthetic.py --shutter-fraction 0.5`.
+- **Unmarked balls**: fully supported for speed + launch angle; spin returns
+  NaN with a note (a contrast guard stops ball shading from being mistaken
+  for marks). Simulate with `generate_synthetic.py --unmarked`.
+- **Synthetic-only validation**: no real 240fps footage has been run yet —
+  see ROADMAP.md phase 1 for the capture protocol (phase 1a needs no
+  ball marking at all).
+
+## Training (phase 2 prep)
+
+`python training/generate_dataset.py --out out/dataset --count 5000` renders
+a randomized YOLO dataset (ball + primary/secondary dot classes) for
+pretraining the learned detector before fine-tuning on real labeled frames.

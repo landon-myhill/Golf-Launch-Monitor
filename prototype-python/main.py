@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from dataclasses import asdict, dataclass
@@ -27,7 +28,12 @@ import numpy as np
 
 from calibration import ScaleCalibration, scale_from_ball, tilt_from_gyro
 from detection import ClassicalDetector, FrameDetection
-from metrics import compute_ball_speed, compute_launch_angle, compute_spin_rate
+from metrics import (
+    compute_ball_speed,
+    compute_carry,
+    compute_launch_angle,
+    compute_spin_rate,
+)
 from tracking import find_impact_frame, track_post_impact
 
 
@@ -41,6 +47,14 @@ class PipelineResult:
     spin_rpm: float
     spin_confidence: float
     spin_aliasing_suspected: bool
+    spin_nyquist_rpm: float
+    carry_yd: float
+    carry_low_yd: float
+    carry_high_yd: float
+    carry_spin_rpm_used: float
+    carry_spin_assumed: bool
+    apex_ft: float
+    flight_time_s: float
     impact_frame_index: int
     frames_used: list[int]
     fps: float
@@ -51,11 +65,25 @@ class PipelineResult:
         return asdict(self)
 
 
+def _make_detector(name: str, weights_path: str | None):
+    if name == "classical":
+        return ClassicalDetector()
+    if name == "yolo":
+        from detection.model import YoloDetector
+
+        if not weights_path:
+            raise ValueError("--detector yolo requires --weights")
+        return YoloDetector(weights_path)
+    raise ValueError(f"unknown detector {name!r}; expected 'classical' or 'yolo'")
+
+
 def run_pipeline(
     video_path: str,
     *,
     gyro_roll_rad: float | None = None,
     debug_video_path: str | None = None,
+    detector_name: str = "classical",
+    weights_path: str | None = None,
 ) -> PipelineResult:
     frames, fps = _load_video(video_path)
     if not frames:
@@ -68,7 +96,7 @@ def run_pipeline(
             "accuracy may degrade and spin aliasing is more likely."
         )
 
-    detector = ClassicalDetector()
+    detector = _make_detector(detector_name, weights_path)
     impact_index = find_impact_frame(frames)
     tracking = track_post_impact(frames, impact_index, detector)
 
@@ -100,14 +128,69 @@ def run_pipeline(
             "the camera was held roughly upright."
         )
 
-    speed = compute_ball_speed(tracking.detections, scale, fps)
-    angle = compute_launch_angle(tracking.detections, tilt)
+    # Rest-position anchor for fast shots that exit the frame before two
+    # post-impact detections exist. The ball was still at rest in frame
+    # impact_index - 1 and struck somewhere inside (impact_index - 1,
+    # impact_index], so stamping the rest position at impact_index - 1
+    # yields a lower-bound speed (exact when contact coincides with the
+    # frame boundary, low when contact happens later in the interval).
+    rest = next(
+        (d.ball for d in reversed(tracking.pre_impact_detections) if d.ball is not None),
+        None,
+    )
+    speed_anchor = (impact_index - 1.0, rest.cx, rest.cy) if rest else None
+    angle_anchor = (rest.cx, rest.cy) if rest else None
+
+    speed = compute_ball_speed(tracking.detections, scale, fps, anchor=speed_anchor)
+    angle = compute_launch_angle(tracking.detections, tilt, anchor=angle_anchor)
     spin = compute_spin_rate(tracking.detections, fps)
+    carry = compute_carry(
+        speed.speed_mps,
+        angle.angle_deg,
+        spin.spin_rpm,
+        spin_confidence=spin.confidence,
+    )
+    if carry.spin_assumed:
+        notes.append(
+            f"carry estimated with an assumed {carry.spin_rpm_used:.0f} rpm "
+            "(typical full swing at this ball speed); the low/high band "
+            "reflects that unknown. Measured spin (marked ball) tightens it."
+        )
+
+    if speed.used_anchor:
+        notes.append(
+            "fewer than 2 post-impact ball detections (ball likely crossed the "
+            "frame in one frame); speed estimated from the rest position and is "
+            "a lower bound (contact time is uncertain by up to one frame). Move "
+            "the camera back or start the ball nearer the frame edge for a "
+            "reliable measurement."
+        )
+
+    if any(d.ball is not None and d.ball.blurred for d in tracking.detections):
+        notes.append(
+            "motion blur detected in post-impact frames: speed/angle come from "
+            "streak centroids and remain valid, but surface marks are smeared "
+            "so spin is unavailable. Use brighter light or a faster shutter."
+        )
+
+    if math.isnan(spin.spin_rpm) and not any("motion blur" in n for n in notes):
+        notes.append(
+            "no equator line detected across the tracked frames (unmarked "
+            "ball, or marks not visible); spin unavailable — speed and "
+            "launch angle are unaffected. Mark the ball per "
+            "shared/ball-marking-spec to measure spin."
+        )
 
     if spin.aliasing_suspected:
         notes.append(
-            f"spin rate {spin.spin_rpm:.0f} rpm exceeds the unambiguous range "
-            "for this fps; result may be wrapped."
+            f"spin rate {spin.spin_rpm:.0f} rpm is near the {spin.nyquist_rpm:.0f} rpm "
+            "unambiguous limit for this fps; result may be wrapped."
+        )
+    if not math.isnan(spin.spin_rpm):
+        notes.append(
+            f"spin above {spin.nyquist_rpm:.0f} rpm aliases silently at this "
+            "fps (wraps to a lower value); readings from high-spin clubs "
+            "(wedges/short irons) near that limit are unreliable."
         )
 
     if debug_video_path:
@@ -118,6 +201,8 @@ def run_pipeline(
             speed_mph=speed.speed_mph,
             angle_deg=angle.angle_deg,
             spin_rpm=spin.spin_rpm,
+            carry_yd=carry.carry_yd,
+            carry_assumed=carry.spin_assumed,
             impact_index=impact_index,
             output_path=debug_video_path,
         )
@@ -131,6 +216,14 @@ def run_pipeline(
         spin_rpm=spin.spin_rpm,
         spin_confidence=spin.confidence,
         spin_aliasing_suspected=spin.aliasing_suspected,
+        spin_nyquist_rpm=spin.nyquist_rpm,
+        carry_yd=carry.carry_yd,
+        carry_low_yd=carry.carry_low_yd,
+        carry_high_yd=carry.carry_high_yd,
+        carry_spin_rpm_used=carry.spin_rpm_used,
+        carry_spin_assumed=carry.spin_assumed,
+        apex_ft=carry.apex_ft,
+        flight_time_s=carry.flight_time_s,
         impact_frame_index=impact_index,
         frames_used=list(tracking.frames_used),
         fps=fps,
@@ -172,6 +265,8 @@ def _render_debug_video(
     speed_mph: float,
     angle_deg: float,
     spin_rpm: float,
+    carry_yd: float,
+    carry_assumed: bool,
     impact_index: int,
     output_path: str,
 ) -> None:
@@ -185,6 +280,7 @@ def _render_debug_video(
         f"speed: {speed_mph:5.1f} mph",
         f"angle: {angle_deg:5.1f} deg",
         f"spin : {spin_rpm:6.0f} rpm",
+        f"carry: {carry_yd:5.0f} yd{' (est. spin)' if carry_assumed else ''}",
     ]
 
     for i, frame in enumerate(frames):
@@ -223,6 +319,13 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--out", required=True, help="Output JSON path.")
     p.add_argument("--gyro", default=None, help="Optional gyro metadata JSON with roll_rad.")
     p.add_argument("--debug-video", default=None, help="Optional annotated MP4 output.")
+    p.add_argument(
+        "--detector",
+        choices=("classical", "yolo"),
+        default="classical",
+        help="Detection backend. 'yolo' requires --weights and a trained model.",
+    )
+    p.add_argument("--weights", default=None, help="Model weights path for --detector yolo.")
     return p.parse_args(argv)
 
 
@@ -232,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
         args.video,
         gyro_roll_rad=_load_gyro(args.gyro),
         debug_video_path=args.debug_video,
+        detector_name=args.detector,
+        weights_path=args.weights,
     )
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:

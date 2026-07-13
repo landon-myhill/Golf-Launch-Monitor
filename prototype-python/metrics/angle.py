@@ -32,8 +32,16 @@ def compute_launch_angle(
     tilt: TiltCorrection,
     *,
     max_frames: int = 5,
+    anchor: tuple[float, float] | None = None,
 ) -> LaunchAngleResult:
-    indices: list[int] = []
+    """Launch angle from a linear fit of tracked centroids.
+
+    `anchor` is an optional (x, y) fallback point — the ball's pre-impact
+    rest position — used when only one post-impact detection exists.
+    Unlike speed, angle needs no timing, so the anchor costs nothing in
+    accuracy beyond the rest-detection's centroid noise.
+    """
+    indices: list[float] = []
     xs: list[float] = []
     ys: list[float] = []
     for det in detections[:max_frames]:
@@ -42,6 +50,10 @@ def compute_launch_angle(
         indices.append(det.frame_index)
         xs.append(det.ball.cx)
         ys.append(det.ball.cy)
+    if len(indices) == 1 and anchor is not None:
+        indices.insert(0, indices[0] - 1)
+        xs.insert(0, anchor[0])
+        ys.insert(0, anchor[1])
     if len(indices) < 2:
         raise ValueError("need at least 2 ball detections to compute launch angle")
 
