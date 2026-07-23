@@ -18,7 +18,7 @@ Phase 1 core is done and verified on synthetic video:
   (7200 at 240fps) using the two-size dot marking (spec v2).
 - Motion-blur tolerance: streak-centroid detection keeps speed/angle valid
   at 1/480s shutter; spin degrades explicitly, never silently.
-- 29 pytest tests + 9-scenario accuracy sweep, all green.
+- 41 pytest tests + the multi-scenario accuracy sweep, all green.
 
 ## Phase 1 remainder — real-footage validation (highest priority)
 
